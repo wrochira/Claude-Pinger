@@ -1,0 +1,20 @@
+services:
+  pinger:
+    build: .
+    image: claude-pinger
+    container_name: claude-pinger
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Adjust to your local timezone so pings land at the right clock hour.
+      TZ: Europe/London
+      # Four pings per day. The 20:00 window closes at 01:00, leaving a quiet
+      # gap until 05:00, so the schedule repeats identically every day.
+      PING_TIMES: "05:00,10:00,15:00,20:00"
+      PING_MODEL: claude-haiku-4-5
+      LOG_LEVEL: INFO
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

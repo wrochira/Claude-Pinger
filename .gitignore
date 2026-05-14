@@ -1,0 +1,10 @@
+# MacOS
+.DS_Store
+
+# Python
+__pycache__
+.venv
+
+# Secrets
+*.env
+.env

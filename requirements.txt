@@ -1,0 +1,3 @@
+# pinger.py and test.py use only the Python standard library.
+# python-dotenv is optional: test.py will load a .env file if it is installed.
+python-dotenv>=1.0.0
