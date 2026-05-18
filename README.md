@@ -1,74 +1,68 @@
 # Claude Pinger
 
-Keeps a rolling usage window active on your Claude.ai Pro/Max subscription by sending a minimal ping every 5 hours, so you are always mid-window when you start work in the morning.
+Keeps a rolling 5-hour usage window open on a Claude.ai Pro/Max subscription by firing a short volley of minimal API calls at scheduled times, so you are always mid-window when you start work.
 
-**Disclaimer:** This project was written with the help of LLMs. Treat it as untrusted until you have reviewed the code and configuration yourself.
+> **Disclaimer:** This project was written with the help of LLMs. Treat it as untrusted until you have reviewed the code and configuration yourself.
 
 ## How it works
 
-Claude.ai resets your usage allowance every 5 hours from whenever your first message of a session is sent. This script sends the smallest possible message (one character, one output token) at scheduled intervals so that window is always rolling — you never wait the full 5 hours for a reset.
+Claude.ai resets your usage allowance 5 hours after the first message of a session. At each scheduled time the pinger fires a short volley of minimal messages (five pings, 5 s apart by default) so a fresh window is always already open by morning. Pings use the OAuth token Claude Code uses, so they count against your subscription window exactly like a normal Claude.ai message — no Claude Code binary is needed at runtime.
 
-Pings are sent via the same OAuth mechanism that Claude Code uses, so they count against your subscription window exactly like a normal Claude.ai message. No Claude Code binary is needed in the container.
+The volley exists because a single ping on the dot can land *just before* the previous window closes (network latency, clock skew). Spreading five pings across 20 s reliably catches the new window.
 
-## One-time setup
+## Setup
 
-### 1. Generate a long-lived OAuth token
+### 1. Generate a token
 
-The pinger needs a token you can place in configuration. Run the Claude Code CLI (installed and signed in on whatever machine you use for development):
+On a machine where Claude Code is signed in:
 
 ```bash
 claude setup-token
 ```
 
-Copy the token that is printed. It is valid for one year.
+Copy the printed token. It is valid for one year.
 
-### 2. Create your `.env` file
+### 2. Configure
 
 ```bash
 cp .env.example .env
-# Edit .env and paste the token from step 1
+# edit .env and paste the token as CLAUDE_CODE_OAUTH_TOKEN=…
 ```
 
-### 3. Set your timezone
+Set your timezone:
 
-- **Docker:** edit `docker-compose.yml` and set `TZ`, for example:
+- **Docker:** edit the `TZ` value in `docker-compose.yml` (e.g. `Europe/London`).
+- **Standalone:** set `TZ` in `.env` or your shell.
 
-```yaml
-TZ: Europe/London
-```
+Common values: `Europe/London`, `Europe/Paris`, `America/New_York`, `America/Los_Angeles`, `Asia/Tokyo`.
 
-- **Standalone Python:** set `TZ` in `.env` or in your shell environment (same values as above).
+### 3. Run
 
-Common values: `America/New_York`, `America/Los_Angeles`, `Europe/Berlin`, `Europe/Paris`, `Asia/Tokyo`.
-
-
-### 4. Build and start
-
-#### Running with Docker
+**Docker** (recommended — survives reboots):
 
 ```bash
 docker compose up -d
-```
-
-Check the logs:
-
-```bash
 docker compose logs -f
 ```
 
-#### Running as a standalone Python script
-
-With your virtual environment activated if you use one:
+**Standalone Python** (requires Python ≥ 3.11):
 
 ```bash
+pip install -r requirements.txt   # optional: only python-dotenv
 python3 pinger.py
 ```
 
-The script loads variables from `.env` when `python-dotenv` is installed (see `requirements.txt`).
+### 4. Verify
+
+```bash
+python3 test.py
+```
+
+Runs an end-to-end check: parses config, probes the API, fires one real ping, and previews the next six scheduled slots.
 
 ## Schedule
 
-By default the pinger fires at **05:00, 10:00, 15:00, and 20:00** local time every day. The four windows look like this:
+Default times are **05:00, 10:00, 15:00, 20:00** local time. Four 5-hour windows cover 05:00 through 01:00 the next day:
 
 | Window | Opens | Closes               |
 | :----: | :---: | :------------------- |
@@ -77,20 +71,32 @@ By default the pinger fires at **05:00, 10:00, 15:00, and 20:00** local time eve
 |   3    | 15:00 | 20:00                |
 |   4    | 20:00 | 01:00 (next day)     |
 
-There is then a natural quiet gap from 01:00 to 05:00. No ping is sent at 01:00 — doing so would open a window that closes at 06:00, nudging the whole schedule an hour later each day. The four-ping layout keeps the schedule identical every day with no drift.
+The 01:00 → 05:00 gap is deliberate. Pinging at 01:00 would open a window closing at 06:00, drifting the schedule an hour later each day. The four-ping layout is a fixed point: identical every day, no drift.
 
-The times are configured via `PING_TIMES` in `docker-compose.yml` for Docker, or the same variable in `.env` / the environment for the standalone script.
+## Configuration
 
-## Re-authentication (once per year)
+| Variable                  | Default                   | Description                                                    |
+| :------------------------ | :------------------------ | :------------------------------------------------------------- |
+| `CLAUDE_CODE_OAUTH_TOKEN` | —                         | Token from `claude setup-token` (required)                     |
+| `TZ`                      | `UTC`                     | IANA timezone for scheduling (e.g. `Europe/London`)            |
+| `PING_TIMES`              | `05:00,10:00,15:00,20:00` | Comma-separated `HH:MM` times to ping                          |
+| `PING_COUNT`              | `5`                       | Pings fired per slot                                           |
+| `PING_INTERVAL_S`         | `5`                       | Seconds between pings within a slot                            |
+| `PING_MODEL`              | `claude-haiku-4-5`        | Model to use (Haiku is the smallest / cheapest)                |
+| `LOG_LEVEL`               | `INFO`                    | `DEBUG` / `INFO` / `WARNING` / `ERROR`                         |
 
-The token from `claude setup-token` expires after one year. When it does, the pinger logs a clear error. Re-run step 1, update `.env`, and restart (for Docker, `docker compose down && docker compose up -d`; for the script, stop and start `pinger.py` again).
+For Docker, set these in `docker-compose.yml`. For the standalone script, set them in `.env` or your environment.
 
-## Environment variables
+## Token renewal (once per year)
 
-| Variable                  | Default                   | Description                                                         |
-| :------------------------ | :------------------------ | :------------------------------------------------------------------ |
-| `CLAUDE_CODE_OAUTH_TOKEN` | —                         | Token from `claude setup-token` (required)                          |
-| `TZ`                      | UTC                       | Timezone for scheduling (e.g. `Europe/London`)                      |
-| `PING_TIMES`              | `05:00,10:00,15:00,20:00` | Comma-separated HH:MM times to ping                                 |
-| `PING_MODEL`              | `claude-haiku-4-5`        | Claude model to use (Haiku is smallest)                             |
-| `LOG_LEVEL`               | `INFO`                    | Logging verbosity (`DEBUG`/`INFO`/`WARNING`/`ERROR`)                |
+The `claude setup-token` token expires after one year. When it does, the pinger logs a clear `401` error and stops trying. To renew:
+
+1. Re-run `claude setup-token`.
+2. Update `CLAUDE_CODE_OAUTH_TOKEN` in `.env`.
+3. Restart:
+   - Docker: `docker compose down && docker compose up -d`
+   - Standalone: stop and re-run `python3 pinger.py`
+
+## Notes
+
+The Dockerfile `pip install`s the `tzdata` wheel. This is because the `python:slim` base image ships no system tz database, so `ZoneInfo("Europe/London")` would otherwise fail. Python's `zoneinfo` automatically falls back to the `tzdata` PyPI package when the system data isn't available. Standalone Python users don't need this — their OS already has the data.
